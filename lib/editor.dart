@@ -4,12 +4,12 @@ import 'package:image_picker/image_picker.dart';
 import 'slide.dart';
 import 'store.dart';
 
-Future<String?> askName(BuildContext context, String initial) {
+Future<String?> askText(BuildContext context, String title, String initial) {
   var v = initial;
   return showDialog<String>(
     context: context,
     builder: (c) => AlertDialog(
-      title: const Text('Name this slide'),
+      title: Text(title),
       content: TextFormField(initialValue: initial, autofocus: true, onChanged: (s) => v = s),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
@@ -19,9 +19,39 @@ Future<String?> askName(BuildContext context, String initial) {
   );
 }
 
+Future<(String, String?)?> askSlide(BuildContext context, String name, String? group) {
+  var v = name;
+  String? g = groups.any((e) => e.id == group) ? group : null;
+  return showDialog<(String, String?)>(
+    context: context,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: const Text('Name this slide'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextFormField(initialValue: name, autofocus: true, onChanged: (s) => v = s),
+          DropdownButton<String?>(
+            isExpanded: true,
+            value: g,
+            items: [
+              const DropdownMenuItem<String?>(value: null, child: Text('No group')),
+              for (final e in groups) DropdownMenuItem<String?>(value: e.id, child: Text(e.name)),
+            ],
+            onChanged: (x) => set(() => g = x),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, (v.trim(), g)), child: const Text('Save')),
+        ],
+      ),
+    ),
+  );
+}
+
 class Editor extends StatefulWidget {
   final Deck deck;
-  const Editor(this.deck, {super.key});
+  final String? template;
+  const Editor(this.deck, {super.key, this.template});
   @override
   State<Editor> createState() => _EditorState();
 }
@@ -29,7 +59,7 @@ class Editor extends StatefulWidget {
 class _EditorState extends State<Editor> {
   late final Deck deck = widget.deck;
   int index = 0;
-  bool dirty = true;
+  late bool dirty = widget.template == null && !decks.any((d) => d.id == deck.id);
   SlidePage get page => deck.pages[index];
   void change(VoidCallback f) => setState(() {
         f();
@@ -102,14 +132,23 @@ class _EditorState extends State<Editor> {
   }
 
   Future<void> save() async {
-    final name = await askName(context, deck.name);
-    if (name == null || name.isEmpty) return;
-    deck.name = name;
-    final i = decks.indexWhere((d) => d.id == deck.id);
-    if (i < 0) {
-      decks.add(deck);
+    if (widget.template != null) {
+      if (widget.template == 'start') {
+        startDeck = deck;
+      } else {
+        endDeck = deck;
+      }
     } else {
-      decks[i] = deck;
+      final r = await askSlide(context, deck.name, deck.group);
+      if (r == null || r.$1.isEmpty) return;
+      deck.name = r.$1;
+      deck.group = r.$2;
+      final i = decks.indexWhere((d) => d.id == deck.id);
+      if (i < 0) {
+        decks.add(deck);
+      } else {
+        decks[i] = deck;
+      }
     }
     await persist();
     if (!mounted) return;
@@ -136,7 +175,7 @@ class _EditorState extends State<Editor> {
         },
         child: Scaffold(
           appBar: AppBar(
-              title: Text(deck.name.isEmpty ? 'New slide' : deck.name),
+              title: Text(widget.template == 'start' ? 'Starting page' : widget.template == 'end' ? 'Ending page' : deck.name.isEmpty ? 'New slide' : deck.name),
               actions: [IconButton(onPressed: save, icon: const Icon(Icons.save))]),
           body: SafeArea(
             child: Column(children: [

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 class Label {
@@ -26,32 +27,76 @@ class SlidePage {
       labels: [for (final l in j['l']) Label.from(l)]);
 }
 
+class Group {
+  final String id;
+  String name;
+  Group(this.id, this.name);
+}
+
 class Deck {
   final String id;
   String name;
+  String? group;
   Map<String, String> info;
   List<SlidePage> pages;
-  Deck({required this.id, this.name = '', required this.info, required this.pages});
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'info': info,
+  Deck({required this.id, this.name = '', this.group, required this.info, required this.pages});
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'g': group, 'info': info,
       'pages': pages.map((e) => e.toJson()).toList()};
-  static Deck from(Map j) => Deck(id: j['id'], name: j['name'],
+  static Deck from(Map j) => Deck(id: j['id'], name: j['name'], group: j['g'],
       info: Map<String, String>.from(j['info']),
       pages: [for (final p in j['pages']) SlidePage.from(p)]);
 }
 
 late String dir;
 List<Deck> decks = [];
+List<Group> groups = [];
+String userName = '', device = '';
+Deck? startDeck, endDeck;
+
+void applyOrientation() {
+  SystemChrome.setPreferredOrientations(
+      device == 'Tablet' ? DeviceOrientation.values : [DeviceOrientation.portraitUp]);
+}
+
+List<(Deck, SlidePage)> sequence(List<Deck> list) => [
+      for (final d in list) ...[
+        if (startDeck != null) for (final p in startDeck!.pages) (startDeck!, p),
+        for (final p in d.pages) (d, p),
+        if (endDeck != null) for (final p in endDeck!.pages) (endDeck!, p),
+      ]
+    ];
 
 Future<void> load() async {
   dir = (await getApplicationDocumentsDirectory()).path;
+  decks = [];
+  groups = [];
+  startDeck = endDeck = null;
   final f = File('$dir/decks.json');
-  if (await f.exists()) {
-    decks = [for (final d in jsonDecode(await f.readAsString())) Deck.from(d)];
+  if (!await f.exists()) return;
+  final j = jsonDecode(await f.readAsString());
+  if (j is List) {
+    decks = [for (final d in j) Deck.from(d)];
+    return;
   }
+  decks = [for (final d in j['decks']) Deck.from(d)];
+  groups = [for (final g in j['groups']) Group(g['id'], g['name'])];
+  userName = j['name'] ?? '';
+  device = j['device'] ?? '';
+  if (j['start'] != null) startDeck = Deck.from(j['start']);
+  if (j['end'] != null) endDeck = Deck.from(j['end']);
 }
 
 Future<void> persist() async {
   final tmp = File('$dir/decks.tmp');
-  await tmp.writeAsString(jsonEncode(decks.map((e) => e.toJson()).toList()), flush: true);
+  await tmp.writeAsString(
+      jsonEncode({
+        'decks': decks.map((e) => e.toJson()).toList(),
+        'groups': [for (final g in groups) {'id': g.id, 'name': g.name}],
+        'name': userName,
+        'device': device,
+        'start': startDeck?.toJson(),
+        'end': endDeck?.toJson(),
+      }),
+      flush: true);
   await tmp.rename('$dir/decks.json');
 }
